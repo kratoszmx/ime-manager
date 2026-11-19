@@ -1,0 +1,7 @@
+(version 1)
+(allow default)
+; Writes to the live learned dictionary and dynamic model are denied. tcim passes their folders as
+; parameters: sandbox-exec -D LIVE_DICTIONARIES=... -D LIVE_MODELS=... -f probe.sb TOOL ...
+(deny file-write*
+  (subpath (param "LIVE_DICTIONARIES"))
+  (subpath (param "LIVE_MODELS")))

@@ -1,0 +1,67 @@
+#!/opt/homebrew/opt/ruby/bin/ruby
+# frozen_string_literal: true
+
+# tcim COMMAND [ARGS]: the TCIM maintenance toolset (COMMON_FUNCTIONS.md); commands and options are
+# defined in src/lib/tcim/cli.rb, and this file only dispatches. Results are JSON on stdout; errors go
+# to stderr with exit 1. Commands that copy, run or write the user's data need TCIM_TASK, a workspace
+# $TCIM_WORKSPACES/tcim-TASK, and stay inside it.
+require_relative '../lib/tcim'
+
+def emit(value, pretty: false) = puts(pretty ? JSON.pretty_generate(value) : JSON.generate(value))
+
+# Prints the report, then fails with MESSAGE unless OK (the receipt survives a refusal).
+def verdict((report, ok), message)
+  emit(report, pretty: true)
+  abort message unless ok
+end
+
+ARGV.map! { |a| a.dup.force_encoding(Encoding::UTF_8) }
+command = ARGV.shift
+
+begin
+  abort TCIM::CLI.usage unless TCIM::CLI::COMMANDS.key?(command)
+  options, args = TCIM::CLI.parse(command, ARGV)
+  need = ->(n) { args.size >= n || abort(TCIM::CLI.command_usage(command)) }
+  File.umask(0o077)
+  case command
+  when 'workspace' then need.call(1) && puts(TCIM::Workspace.create(args[0]))
+  when 'build' then TCIM::Native.build && puts(TCIM::Native.dir)
+  when 'version' then emit(TCIM.version, pretty: true)
+  when 'readback'
+    TCIM::Workspace.readback(TCIM::Workspace.root, args.fetch(0, 'initial-readback'))
+    puts 'stable_actual_model_and_dictionary_readback=yes'
+  when 'run'
+    need.call(3)
+    summary = TCIM::Runner.run(*args.first(3), **options)
+    emit(summary)
+    exit(summary[:failures].zero? ? 0 : TCIM::Runner::FAILURES_EXIT)
+  when 'variant' then need.call(4) && emit(TCIM::Runner.variant(*args.first(4)))
+  when 'regress' then need.call(2) && emit(TCIM::Runner.regress(args[0], args[1], args.drop(2)), pretty: true)
+  when 'summary' then need.call(1) && emit(TCIM::Runs.summary(args[0], **options), pretty: true)
+  when 'compare' then need.call(2) && verdict(TCIM::Runs.compare(*args.first(2), **options), 'gate regression')
+  when 'extract' then need.call(4) && emit({ target_records: TCIM::Model.extract(args[0], args[1], args[2], args.drop(3)) })
+  when 'plan-size' then need.call(1) && emit({ target_records: TCIM::Model.read_plan(args[0]).fetch('entries').size })
+  when 'plan-words' then need.call(1) && emit(TCIM::Model.plan_words(args[0], args.drop(1)))
+  when 'audit-model' then need.call(4) && verdict(TCIM::Model.audit(*args.first(4), **options), 'model outside repair scope')
+  when 'model-equal'
+    need.call(2)
+    report, ok = TCIM::Model.equal(*args.first(2))
+    emit(report)
+    abort 'model mismatch' unless ok
+  when 'audit-dictionary'
+    need.call(4)
+    emit(TCIM::Dictionary.audit(args[0], args[1], args[2], args.drop(3), **options), pretty: true)
+  when 'words' then need.call(1) && emit(TCIM::Dictionary.words(args[0], args[1]), pretty: true)
+  when 'deploy-dict' then TCIM::Deploy.dictionary(**options).run
+  when 'deploy-model' then TCIM::Deploy.model(**options).run
+  when 'discovery'
+    need.call(5)
+    cases = TCIM::Dictionary.discovery(args[0], *args[2, 3])
+    File.write(args[1], JSON.generate(cases))
+    emit({ cases: cases.size })
+  end
+rescue TCIM::Error, OptionParser::ParseError, KeyError, JSON::ParserError, SystemCallError => e
+  abort e.message
+rescue Interrupt, SignalException => e
+  abort "interrupted (#{e.message.empty? ? 'SIGINT' : e.message})"
+end
