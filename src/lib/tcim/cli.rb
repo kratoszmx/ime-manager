@@ -27,7 +27,9 @@ module TCIM
       'deploy-dict' => '--sql FILE --guards PREFIXES --target T... --focus CORPUS [--allow-nonfirst] [--standin-model DIR] [--name NAME] ' \
                        '[--dry-run --live-db FAKE] — install a dictionary repair',
       'deploy-model' => '--word W (--suffix S... | --lower-plan FILE) --gate CORPUS... [--gate-nonfirst CORPUS...] [--support-plan FILE] ' \
-                        '[--prefer-plan FILE] [--name NAME] [--dry-run --live-db FAKE --live-lm FAKE] — install a model repair'
+                        '[--prefer-plan FILE] [--name NAME] [--dry-run --live-db FAKE --live-lm FAKE] — install a model repair',
+      'reapply' => 'RECORD [--name NAME] [--standin-model DIR] [--dry-run --live-db FAKE [--live-lm FAKE]] — repeat a recorded repair ' \
+                   'from its repair.json'
     }.freeze
 
     DEPLOY = [['--name NAME', :name, :value], ['--dry-run', :dry_run, :flag], ['--live-db FAKE', :live_db, :value]].freeze
@@ -45,7 +47,8 @@ module TCIM
       'deploy-model' => [['--word W', :word, :value], ['--suffix S', :suffixes, :list], ['--lower-plan FILE', :lower_plan, :value],
                          ['--gate CORPUS', :gates, :list], ['--gate-nonfirst CORPUS', :gates_nonfirst, :list],
                          ['--support-plan FILE', :support, :value], ['--prefer-plan FILE', :prefer, :value],
-                         ['--live-lm FAKE', :live_lm, :value], *DEPLOY]
+                         ['--live-lm FAKE', :live_lm, :value], *DEPLOY],
+      'reapply' => [['--standin-model DIR', :standin_model, :value], ['--live-lm FAKE', :live_lm, :value], *DEPLOY]
     }.freeze
     DEFAULTS = { 'run' => { jobs: 4 }, 'summary' => { failures: 40 } }.freeze
 

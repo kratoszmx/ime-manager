@@ -95,6 +95,43 @@ module TCIM
                       support: support && workspace_file(task, support), prefer: prefer && workspace_file(task, prefer))
     end
 
+    # Repeats a recorded repair (the floors decay, and the user can re-teach a zeroed context). RECORD is a
+    # deployment or records/ folder holding the repair.json every deploy writes, or that file. Its SQL or
+    # plans go to NAME.plans/ in the workspace, and the same deploy runs on fresh live data with the same
+    # targets and gates, under NAME (default reapply-<record>). Returns the deploy, not yet run.
+    def self.reapply(record, name: nil, standin_model: nil, dry_run: false, live_db: nil, live_lm: nil)
+      file = File.directory?(record) ? File.join(record, 'repair.json') : record
+      raise Error, "#{file}: no repair.json here (deploys write one into their deployment folder)" unless File.file?(file)
+
+      repair = JSON.parse(File.read(file))
+      raise Error, "#{file}: unknown repair command #{repair['command'].inspect}" unless %w[deploy-dict deploy-model].include?(repair['command'])
+
+      task = Workspace.root
+      name ||= "reapply-#{File.basename(File.dirname(File.expand_path(file)))}"
+      plans = Workspace.entry(task, "#{name}.plans", 'plans')
+      raise Error, "#{plans} already exists" if File.exist?(plans) || File.symlink?(plans)
+
+      FileUtils.mkdir_p(plans)
+      save = lambda do |file_name, content|
+        next nil if content.nil?
+
+        File.write(File.join(plans, file_name), content.is_a?(String) ? content : "#{JSON.generate(content)}\n")
+        "#{name}.plans/#{file_name}"
+      end
+      live = { name: name, dry_run: dry_run, live_db: live_db }
+      if repair['command'] == 'deploy-dict'
+        dictionary(sql: save.call('repair.sql', repair['sql']), guards: repair['guards'], targets: repair['targets'] || [], focus: repair['focus'],
+                   allow_nonfirst: repair['allow_nonfirst'] || false, standin_model: standin_model, **live)
+      else
+        model(word: repair['word'], suffixes: repair['suffixes'] || [], lower_plan: save.call('lower.json', repair['lower_plan']),
+              support: save.call('support.json', repair['support']), prefer: save.call('prefer.json', repair['prefer']),
+              gates: repair['gates'] || [], gates_nonfirst: repair['gates_nonfirst'] || [], live_lm: live_lm, **live)
+      end
+    rescue Error
+      FileUtils.rm_rf(plans) if plans
+      raise
+    end
+
     # [input method, dictionary, model]: the real ones, or for a dry run workspace fakes and no input method.
     def self.live(task, dry_run, db, lm, model:)
       unless dry_run
@@ -122,7 +159,7 @@ module TCIM
 
     attr_reader :dir
 
-    # TASK: the workspace. NAME: the deployment folder in it (must not exist). INPUT_METHOD: an InputMethod
+    # TASK: the workspace. NAME: the deployment folder in it (an existing one is refused). INPUT_METHOD: an InputMethod
     # or DryRun. BUILD: the native tools. OUT: where the run summaries and the final receipts are printed;
     # ERR: the native tools' reports and the rollback warnings.
     def initialize(task:, name:, input_method:, build: Native.dir, out: $stdout, err: $stderr, faults: {})
@@ -141,6 +178,7 @@ module TCIM
       source, reply = @input_method.current_source
       FileUtils.mkdir_p(@dir)
       write('tools.json', "#{JSON.pretty_generate(TCIM.version)}\n")
+      write('repair.json', "#{JSON.pretty_generate(record)}\n")
       write('input-source-before.txt', "#{reply}\n") if source
       begin
         @input_method.select(ABC) if source
@@ -236,6 +274,9 @@ module TCIM
 
     def live_paths = [@db]
 
+    # This deploy as repair.json records it for Deploy.reapply: the SQL itself, the guards, targets and focus.
+    def record = { command: 'deploy-dict', sql: @sql, guards: @guards, targets: @targets, focus: @focus, allow_nonfirst: @allow_nonfirst }
+
     def backup = path("before/#{ROOT_DICTIONARY}")
 
     def stage
@@ -308,6 +349,13 @@ module TCIM
     private
 
     def live_paths = [@db, @lm]
+
+    # This deploy as repair.json records it for Deploy.reapply: the word, suffixes, the plans themselves, the gates.
+    def record
+      plan = ->(path) { path && Model.read_plan(path) }
+      { command: 'deploy-model', word: @word, suffixes: @suffixes, lower_plan: plan.call(@lower_plan), support: plan.call(@support),
+        prefer: plan.call(@prefer), gates: @gates, gates_nonfirst: @gates_nonfirst }
+    end
 
     def stage
       FileUtils.mkdir_p([path('before/learning'), path('before/model')])

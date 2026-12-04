@@ -54,6 +54,7 @@ begin
   when 'words' then need.call(1) && emit(TCIM::Dictionary.words(args[0], args[1]), pretty: true)
   when 'deploy-dict' then TCIM::Deploy.dictionary(**options).run
   when 'deploy-model' then TCIM::Deploy.model(**options).run
+  when 'reapply' then need.call(1) && TCIM::Deploy.reapply(args[0], **options).run
   when 'discovery'
     need.call(5)
     cases = TCIM::Dictionary.discovery(args[0], *args[2, 3])
