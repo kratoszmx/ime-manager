@@ -104,7 +104,8 @@ module TCIM
       raise Error, "#{file}: no repair.json here (deploys write one into their deployment folder)" unless File.file?(file)
 
       repair = JSON.parse(File.read(file))
-      raise Error, "#{file}: unknown repair command #{repair['command'].inspect}" unless %w[deploy-dict deploy-model].include?(repair['command'])
+      command = repair['command'] if repair.is_a?(Hash)
+      raise Error, "#{file}: unknown repair command #{command.inspect}" unless %w[deploy-dict deploy-model].include?(command)
 
       task = Workspace.root
       name ||= "reapply-#{File.basename(File.dirname(File.expand_path(file)))}"
@@ -112,6 +113,7 @@ module TCIM
       raise Error, "#{plans} already exists" if File.exist?(plans) || File.symlink?(plans)
 
       FileUtils.mkdir_p(plans)
+      created = plans
       save = lambda do |file_name, content|
         next nil if content.nil?
 
@@ -127,8 +129,8 @@ module TCIM
               support: save.call('support.json', repair['support']), prefer: save.call('prefer.json', repair['prefer']),
               gates: repair['gates'] || [], gates_nonfirst: repair['gates_nonfirst'] || [], live_lm: live_lm, **live)
       end
-    rescue Error
-      FileUtils.rm_rf(plans) if plans
+    rescue StandardError # a refused or malformed record leaves no plans behind, and an earlier folder stays
+      FileUtils.rm_rf(created) if created
       raise
     end
 
